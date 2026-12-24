@@ -1,4 +1,4 @@
-/* Financial Hub 2.3 – estensioni: depositi e buoni in Home, BTP "mantieni fino a scadenza",
+/* Financial Hub 2.3.1 – estensioni: depositi e buoni in Home, BTP "mantieni fino a scadenza",
    cedole crescenti (step-up), premio fedeltà, stima automatica buoni postali,
    Cometa con erogazione frazionata a durata definita. Nessun dato esistente viene modificato. */
 (function(){
@@ -15,7 +15,7 @@ ins(F.postal,'netValue',[
 ins(F.cometaParams,'conversion',[
  {k:'payoutMode',l:'Modalità di erogazione',t:'select',o:[['frazionata','Erogazione frazionata (durata definita)'],['rendita','Rendita con coefficiente']]},
  {k:'fracYears',l:'Durata erogazione frazionata (anni)',t:'num',def:15,help:'Minimo 5 anni. Il residuo resta investito; in caso di decesso va ai beneficiari'}]);
-const pm=F.postal.find(f=>f.k==='netValue');if(pm){pm.req=0;pm.help='Facoltativo se hai indicato il rendimento: l’app stima il valore'}
+const pm=F.postal.find(f=>f.k==='netValue');if(pm){pm.req=0;pm.help='Facoltativo se hai indicato il rendimento: l’app calcola da sola il valore'}
 
 /* ---------- BTP ---------- */
 const isHTM=i=>!!i.holdToMaturity&&i.priceMode==='percent'&&(!i.maturity||i.maturity>=todayISO());
@@ -65,7 +65,7 @@ VIEWS['investimenti.cedole']=()=>{const t=todayISO(),lim=addMonths(t,24),rows=[]
     if(i.maturity&&i.maturity>=t&&i.maturity<=lim&&loyaltyGross(i))rows.push({d:i.maturity,i,amt:loyaltyGross(i),k:'Premio fedeltà'})});
   rows.sort((a,b)=>a.d.localeCompare(b.d));
   const fut=state.investments.filter(i=>i.maturity&&i.maturity>=t&&num(i.couponFreq)>0&&i.priceMode==='percent');
-  const tot=fut.map(i=>{const all=couponDates(i,t,i.maturity);const g=sum(all,d=>couponAmt(i,d));return{i,n:all.length,g,lg:loyaltyGross(i)}});
+  const tot=fut.map(i=>{const all=couponDates(i,t,i.maturity);return{i,n:all.length,g:sum(all,d=>couponAmt(i,d)),lg:loyaltyGross(i)}});
   return `<div class="note">Calendario stimato per obbligazioni e BTP (prezzo in % del nominale). Le cedole crescenti e il premio fedeltà sono considerati se indicati nello strumento. Netto = lordo × (1 − aliquota).</div>`
   +section('Prossimi 24 mesi',rows.length?`<div class="tw"><table><tr><th>Data</th><th>Strumento</th><th>Tipo</th><th>Lordo</th><th>Netto</th></tr>${rows.map(r=>`<tr><td>${fdate(r.d)}</td><td>${esc(r.i.ticker||r.i.name)}</td><td>${r.k}</td><td>${eur(r.amt)}</td><td>${eur(netOf(r.i,r.amt))}</td></tr>`).join('')}</table></div>`:'<div class="empty">Nessuna cedola o scadenza nei prossimi 24 mesi.</div>')
   +(tot.length?section('Fino alla scadenza',`<div class="tw"><table><tr><th>Strumento</th><th>Cedole</th><th>Cedole nette</th><th>Premio netto</th><th>Rimborso</th></tr>${tot.map(x=>`<tr><td>${esc(x.i.ticker||x.i.name)}<br><span class="muted">${fdate(x.i.maturity)}</span></td><td>${x.n}</td><td>${eur0(netOf(x.i,x.g))}</td><td>${x.lg?eur0(netOf(x.i,x.lg)):'—'}</td><td>${eur0(nominalValue(x.i))}</td></tr>`).join('')}</table></div>`):'')};
@@ -77,10 +77,15 @@ viewInvestment=function(id){const h=_inv(id),i=state.investments.find(x=>x.id===
   const box=section(isHTM(i)?'🔒 Mantieni fino a scadenza':'Rimborso e cedole',`<div class="grid">${kv('Valore nominale',eur0(i.qty))}${kv('Rimborso previsto',eur0(nominalValue(i)))}${kv('Valore di mercato',num(i.price)>0?eur0(invValue(i)):'—')}${kv('Usato nella pianificazione',eur0(planValue(i)))}${kv('Tasso cedola attuale',fnum(rateAt(i,t),2)+' %')}${kv('Prossima cedola',nx?fdate(nx)+' · '+eur(netOf(i,couponAmt(i,nx)))+' netti':'—')}${loyaltyGross(i)?kv('Premio fedeltà',eur(netOf(i,loyaltyGross(i)))+' netti'):''}</div>${st.length?`<div class="muted">Cedole crescenti: ${st.map(s=>'dal '+fdate(s.date)+' '+fnum(s.rate,2)+'%').join(' · ')}</div>`:''}${isHTM(i)?'<div class="muted">Il prezzo di mercato non è necessario: il rimborso a scadenza resta soggetto al rischio dell’emittente.</div>':''}`);
   const mk='<section class="card"><h2>Andamento del prezzo';return h.includes(mk)?h.replace(mk,box+mk):h+box};
 
-/* ---------- Buoni: stima automatica ---------- */
-const _bfp=VIEWS['patrimonio.buoni'];
-VIEWS['patrimonio.buoni']=()=>{const rows=state.postal.map(p=>({p,e:bfpCalc(p)})).filter(x=>x.e);
-  return _bfp()+(rows.length?section('Stima automatica (tassazione 12,5%)',`<div class="tw"><table><tr><th>Buono</th><th>Capitale</th><th>Netto oggi</th><th>Netto a scadenza</th></tr>${rows.map(({p,e})=>`<tr><td>${esc(p.type)}<br><span class="muted">${fdate(p.maturity)}</span></td><td>${eur0(p.capital)}</td><td>${eur(e.netNow)}</td><td>${eur(e.netEnd)}</td></tr>`).join('')}</table></div><div class="muted">Buoni con interessi solo a scadenza: oggi valgono il capitale. Bollo non incluso. Stime da verificare con Poste.</div>`):'')};
+/* ---------- Buoni: scheda con valore attuale e valore a scadenza ---------- */
+VIEWS['patrimonio.buoni']=()=>{const card=p=>{const e=bfpCalc(p),C=num(p.capital);
+    const now=e?e.netNow:num(p.netValue),end=e?e.netEnd:null,grossEnd=e?C+e.grossEnd:num(p.grossValue);
+    return section(esc(p.type||'Buono fruttifero'),`<div class="grid">${kv('Capitale investito',eur(C))}${kv('Valore netto oggi',eur(now))}${kv('Interessi netti maturati',eur(now-C),cls(now-C))}${kv('Netto a scadenza',end!==null?eur(end):'—',end!==null?'pos':'')}${kv('Lordo a scadenza',grossEnd?eur(grossEnd):'—')}${kv('Interessi netti a scadenza',end!==null?eur(end-C):'—',end!==null?'pos':'')}</div>
+    <div class="muted">Emissione ${fdate(p.issueDate)} · scadenza ${fdate(p.maturity)}${p.series?' · serie '+esc(p.series):''}${e?' · rendimento '+fnum(p.grossRate,2)+'% lordo annuo, '+(p.interestMode==='maturazione'?'interessi maturati progressivamente':'interessi solo a scadenza'):' · valore inserito a mano al '+fdate(p.valueDate)}</div>
+    ${p.notes?`<p class="muted">${esc(p.notes)}</p>`:''}<div class="acts">${btn('Aggiorna / Modifica','bfpEdit',p.id,'sec')}${btn('Elimina','bfpDel',p.id,'dan sm')}</div>`)};
+  const tn=sum(state.postal,postalNow),te=sum(state.postal,p=>{const e=bfpCalc(p);return e?e.netEnd:num(p.netValue)});
+  return `<div class="note">Se indichi il <b>rendimento annuo lordo</b>, l’app calcola da sola il valore di oggi e quello a scadenza (tassazione 12,5%, bollo escluso). Altrimenti usa il valore netto inserito a mano. Stime da verificare con Poste.</div><div class="acts">${btn('+ Nuovo buono','bfpAdd')}</div>`
+   +(state.postal.length?`<div class="grid">${kv('Totale netto oggi',eur0(tn))}${kv('Totale netto a scadenza',eur0(te),'pos')}</div>`+state.postal.map(card).join(''):section('Nessun buono','<div class="empty">Nessun buono inserito.</div>'))};
 
 /* ---------- Cometa: erogazione frazionata ---------- */
 const payMode=()=>state.cometa.payoutMode||'frazionata';
@@ -93,8 +98,8 @@ const _com=VIEWS['previdenza.cometa'];
 VIEWS['previdenza.cometa']=()=>{let h=_com();if(payMode()!=='frazionata')return h;
   h=h.replace(/<div class="note">Per stimare la rendita[\s\S]*?<\/div>/,'').replace('Rendita annua netta stimata','Erogazione annua netta ('+fracYears()+' anni)');
   h=h.replace(/(<tr><td>Erogazione annua netta[^<]*<\/td>)((?:<td>[^<]*<\/td>){3})/,(m,a)=>a+['prudente','intermedio','dinamico'].map(k=>`<td>${eur0(cometaProj(state.scenarios[k].cometa).annuityNet)}</td>`).join(''));
-  const k='intermedio',sc=window.fhFracSchedule(state.scenarios[k].cometa);
-  return h+section('Erogazione frazionata – '+fracYears()+' anni (scenario intermedio)',`<p class="muted">Dal ${retYear()} il capitale non liquidato (${fnum(100-num(state.cometa.liquidPct),0)}%) viene pagato in ${fracYears()} rate annue costanti, restando investito. In caso di decesso il residuo va ai beneficiari designati. Stima: la durata minima è 5 anni; condizioni e tassazione da verificare con Cometa.</p>
+  const sc=window.fhFracSchedule(state.scenarios.intermedio.cometa);
+  return h+section('Erogazione frazionata – '+fracYears()+' anni (scenario intermedio)',`<p class="muted">Dal ${retYear()} il capitale non liquidato (${fnum(100-num(state.cometa.liquidPct),0)}%) viene pagato in ${fracYears()} rate annue costanti, restando investito. In caso di decesso il residuo va ai beneficiari designati. Stima: durata minima 5 anni; condizioni e tassazione da verificare con Cometa.</p>
   ${lineChart([{name:'Capitale residuo',values:sc.map(r=>r.res)}],sc.map(r=>String(r.y)),{zero:true})}
   <div class="tw"><table><tr><th>Anno</th><th>Lordo</th><th>Netto</th><th>Residuo</th></tr>${sc.map(r=>`<tr><td>${r.y}</td><td>${eur0(r.pay)}</td><td>${eur0(r.net)}</td><td>${eur0(r.res)}</td></tr>`).join('')}</table></div>`)};
 
