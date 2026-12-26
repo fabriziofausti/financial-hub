@@ -12,6 +12,9 @@
       "pagine": [
         "https://focusazioniadasta.vorvel.eu/issuers/05116/statistics",
         "https://vorvel.eu/it/hitmtf_info/det/ORDERDRVIT0000220449"
-      ] }
+      ] },
+    { "isin": "^NDX", "nome": "Nasdaq-100 (indice)", "fonte": "yahoo", "simbolo": "^NDX" },
+    { "isin": "^SOX", "nome": "Semiconduttori SOX (indice)", "fonte": "yahoo", "simbolo": "^SOX" },
+    { "isin": "^VXN", "nome": "Volatilita' Nasdaq VXN (indice)", "fonte": "yahoo", "simbolo": "^VXN" }
   ]
 }
