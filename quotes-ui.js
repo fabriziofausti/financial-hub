@@ -1,67 +1,110 @@
-/* Financial Hub 2.6 - quotazioni pubbliche; dati personali solo in IndexedDB */
+/* Financial Hub 2.6.1 - quotazioni pubbliche e grafici; i dati personali restano in IndexedDB */
 (function(){
 'use strict';
 const SOURCE='./quotes.json';
 const PERIODS=[['1M',31],['3M',93],['6M',186],['1A',366],['3A',1096],['5A',1827],['MAX',Infinity]];
 let period='1A',busy=false,lastFetch=0;
-function identify(i){
- const isin=String(i.isin||'').toUpperCase();
- if(isin==='IE00BK5BQT80')return 'IE00BK5BQT80';
- if(isin==='IT0003128367')return 'IT0003128367';
- return isin;
+const dateOnly=s=>String(s||'').slice(0,10);
+const isDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s);
+function validHistory(arr){
+  const m=new Map();
+  (Array.isArray(arr)?arr:[]).forEach(p=>{const d=Array.isArray(p)?dateOnly(p[0]):dateOnly(p&&p.date),v=Number(Array.isArray(p)?p[1]:p&&p.price);if(isDate(d)&&Number.isFinite(v)&&v>0)m.set(d,v)});
+  return [...m.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([date,price])=>({date,price}));
 }
-function findQuote(data,i){const q=data.quotes||{};const id=identify(i);if(q[id])return q[id];const sym=String(i.quoteSymbol||'').toUpperCase();return Object.values(q).find(v=>String(v.symbol||'').toUpperCase()===sym)||null}
-function dateOnly(s){return String(s||'').slice(0,10)}
-function validHistory(arr){return (Array.isArray(arr)?arr:[]).map(p=>Array.isArray(p)?{date:dateOnly(p[0]),price:Number(p[1])}:{date:dateOnly(p.date),price:Number(p.price)}).filter(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.date)&&Number.isFinite(p.price)&&p.price>0).sort((a,b)=>a.date.localeCompare(b.date))}
-async function refreshQuotes(silent=false){
- if(busy||!navigator.onLine)return;busy=true;
- try{
-  const response=await fetch(SOURCE+'?v='+Date.now(),{cache:'no-store'});
-  if(!response.ok)throw Error('HTTP '+response.status);
-  const data=await response.json();if(!data||!data.quotes||typeof data.quotes!=='object')throw Error('Formato quotazioni non valido');
-  let updated=0,missing=0;
-  for(const i of state.investments){
-   const q=findQuote(data,i);if(!q){missing++;continue}
-   const price=Number(q.price),dt=dateOnly(q.time),hist=validHistory(q.history);
-   if(!(price>0)||q.currency!=='EUR'||!/^\d{4}-\d{2}-\d{2}$/.test(dt)){missing++;continue}
-   if(i.priceMode==='percent' && !(price>40&&price<160)){missing++;continue}
-   if(i.priceDate&&dateOnly(i.priceDate)>dt)continue;
-   i.price=price;i.priceDate=dt;i.priceSource='Yahoo Finance tramite GitHub Actions';i.priceDelayed=true;
-   if(q.symbol)i.quoteSymbol=q.symbol;
-   const old=validHistory(i.priceHistory);const map=new Map(old.map(p=>[p.date,p]));for(const p of hist)map.set(p.date,p);
-   i.priceHistory=[...map.values()].sort((a,b)=>a.date.localeCompare(b.date)).slice(-1600);
-   updated++;
-  }
-  state.settings.lastQuoteAttempt=new Date().toISOString();lastFetch=Date.now();
-  if(updated)await save();else if(!silent)toast('Nessuna nuova quotazione disponibile. Prezzi precedenti conservati.',true);
-  if(updated&&!silent)toast(updated+' quotazioni verificate. '+(missing?missing+' strumenti senza fonte automatica.':''));
-  render();
- }catch(e){if(!silent)toast('Impossibile aggiornare: '+e.message+'. Prezzi precedenti conservati.',true)}
- finally{busy=false}
+function findQuote(data,i){
+  const q=data.quotes||{},isin=String(i.isin||'').toUpperCase().trim();
+  if(isin&&q[isin])return q[isin];
+  const sym=String(i.quoteSymbol||'').toUpperCase().trim();
+  return sym?Object.values(q).find(v=>String(v&&v.symbol||'').toUpperCase()===sym)||null:null;
+}
+async function refreshQuotes(silent){
+  if(busy)return;
+  if(!navigator.onLine){if(!silent)toast('Sei offline: restano gli ultimi prezzi salvati.',true);return}
+  busy=true;
+  try{
+    const r=await fetch(SOURCE+'?v='+Date.now(),{cache:'no-store'});
+    if(!r.ok)throw Error('HTTP '+r.status);
+    const data=await r.json();
+    if(!data||typeof data.quotes!=='object')throw Error('formato quotazioni non valido');
+    let prices=0,histOnly=0,missing=0,changed=false;
+    for(const i of state.investments){
+      const q=findQuote(data,i);
+      if(!q||q.currency!=='EUR'){missing++;continue}
+      const price=Number(q.price),dt=dateOnly(q.time);
+      if(!(price>0)||!isDate(dt)){missing++;continue}
+      if(i.priceMode==='percent'&&!(price>40&&price<160)){missing++;continue}
+      /* 1) lo storico viene SEMPRE unito: le chiusure di mercato hanno precedenza, i prezzi manuali restano nei giorni senza dato automatico */
+      const before=validHistory(i.priceHistory);
+      const m=new Map(before.map(p=>[p.date,p.price]));
+      validHistory(q.history).forEach(p=>m.set(p.date,p.price));
+      if(!m.has(dt))m.set(dt,price);
+      const merged=[...m.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-1600).map(([date,price])=>({date,price}));
+      const histChanged=merged.length!==before.length||merged.some((p,k)=>!before[k]||before[k].date!==p.date||before[k].price!==p.price);
+      /* 2) il prezzo corrente cambia solo se la quotazione automatica non e' piu' vecchia di quella gia' presente */
+      const curDate=dateOnly(i.priceDate);
+      if(!curDate||dt>=curDate){
+        if(Number(i.price)!==price||curDate!==dt)prices++;
+        i.price=price;i.priceDate=dt;i.priceSource='Yahoo Finance tramite GitHub (ritardato)';i.priceDelayed=true;
+        if(q.symbol)i.quoteSymbol=q.symbol;
+      }else if(histChanged)histOnly++;
+      if(histChanged){i.priceHistory=merged;changed=true}
+      if(curDate!==dateOnly(i.priceDate))changed=true;
+    }
+    state.settings.lastQuoteAttempt=new Date().toISOString();lastFetch=Date.now();
+    if(changed||prices)await save();
+    if(!silent){
+      const parts=[];
+      if(prices)parts.push(prices+' prezzi aggiornati');
+      if(histOnly)parts.push(histOnly+' storici completati (prezzo manuale più recente mantenuto)');
+      if(!prices&&!histOnly)parts.push('Quotazioni già aggiornate');
+      if(missing)parts.push(missing+' strumenti senza fonte automatica');
+      toast(parts.join(' · '));
+    }
+    render();
+  }catch(e){if(!silent)toast('Quotazioni non aggiornate: '+e.message+'. Restano gli ultimi prezzi salvati.',true)}
+  finally{busy=false}
 }
 ACT.quotes=()=>refreshQuotes(false);
 ACT.quoteOne=()=>refreshQuotes(false);
 maybeAutoQuotes=function(){if(navigator.onLine&&Date.now()-lastFetch>15*60*1000)refreshQuotes(true)};
-const previous=viewInvestment;
 function chart(i){
- const all=validHistory(i.priceHistory);if(all.length<2)return '<div class="muted">Storico non ancora disponibile per questo titolo. Puoi comunque inserire il prezzo manualmente.</div>';
- const cutoff=PERIODS.find(x=>x[0]===period)[1];const end=new Date(all[all.length-1].date+'T12:00:00Z').getTime();
- const points=all.filter(p=>cutoff===Infinity||new Date(p.date+'T12:00:00Z').getTime()>=end-cutoff*86400000);
- if(points.length<2)return '<div class="muted">Non ci sono abbastanza rilevazioni per questo periodo.</div>';
- const vals=points.map(p=>p.price);const avg=Number(i.avgCost)||0;const lo=Math.min(...vals,avg>0?avg:Infinity),hi=Math.max(...vals,avg>0?avg:-Infinity);const range=Math.max(hi-lo,0.001);
- const w=680,h=220,pad=26;const xy=(v,k)=>[(pad+k*(w-2*pad)/(points.length-1)).toFixed(1),(h-pad-(v-lo)/range*(h-2*pad)).toFixed(1)];
- const path=points.map((p,k)=>(k?'L':'M')+xy(p.price,k).join(' ')).join(' ');
- const avgY=avg>0?xy(avg,0)[1]:null;
- const first=points[0].price,last=points[points.length-1].price,delta=(last/first-1)*100;
- return `<div class="muted">Dal ${esc(points[0].date)} al ${esc(points[points.length-1].date)} · ${fnum(first,3)} → ${fnum(last,3)} · <b class="${delta>=0?'pos':'neg'}">${delta>=0?'+':''}${fnum(delta,2)}%</b></div>
- <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;touch-action:pan-y" role="img" aria-label="Grafico storico dei prezzi"><path d="${path}" fill="none" stroke="${delta>=0?'#16866f':'#c44b50'}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${avgY?`<line x1="${pad}" x2="${w-pad}" y1="${avgY}" y2="${avgY}" stroke="#d99531" stroke-width="2" stroke-dasharray="7 5"/>`:''}<circle id="qh-dot" cx="${xy(last,points.length-1)[0]}" cy="${xy(last,points.length-1)[1]}" r="4" fill="#16866f"/></svg>
- <div class="muted">${avg>0?'Linea tratteggiata arancione: prezzo medio di acquisto. ':''}Prezzi di mercato, esclusi dividendi e cedole.</div>`;
+  const all=validHistory(i.priceHistory);
+  if(all.length<2)return '<div class="empty">Storico non ancora disponibile. Puoi comunque inserire il prezzo a mano.</div>';
+  const days=PERIODS.find(x=>x[0]===period)[1];
+  const end=Date.parse(all[all.length-1].date+'T12:00:00Z');
+  let pts=days===Infinity?all:all.filter(p=>Date.parse(p.date+'T12:00:00Z')>=end-days*86400000);
+  if(pts.length<2)pts=all.slice(-2);
+  const vals=pts.map(p=>p.price),pmin=Math.min(...vals),pmax=Math.max(...vals);
+  const avg=Number(i.avgCost)||0;
+  /* la linea del prezzo medio si disegna solo se e' vicina ai prezzi del periodo, altrimenti schiaccerebbe il grafico */
+  const avgIn=avg>0&&avg>=pmin*0.85&&avg<=pmax*1.15;
+  let lo=avgIn?Math.min(pmin,avg):pmin,hi=avgIn?Math.max(pmax,avg):pmax;
+  if(hi-lo<hi*0.002){lo-=hi*0.001;hi+=hi*0.001}
+  const padv=(hi-lo)*0.08;lo-=padv;hi+=padv;
+  const W=680,H=230,L=56,R=12,T=12,B=28;
+  const X=k=>L+k*(W-L-R)/(pts.length-1),Y=v=>T+(hi-v)*(H-T-B)/(hi-lo);
+  const path=pts.map((p,k)=>(k?'L':'M')+X(k).toFixed(1)+' '+Y(p.price).toFixed(1)).join('');
+  const first=pts[0].price,last=pts[pts.length-1].price,delta=(last/first-1)*100,up=delta>=0,col=up?'#16866f':'#c44b50';
+  const dec=hi<20?3:2;
+  const grid=[0,1,2,3].map(k=>{const v=hi-(hi-lo)*k/3,y=Y(v).toFixed(1);return `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${L-6}" y="${(+y+4).toFixed(1)}" font-size="13" text-anchor="end" fill="currentColor" opacity=".65">${fnum(v,dec)}</text>`}).join('');
+  const area=path+`L${X(pts.length-1).toFixed(1)} ${H-B}L${L} ${H-B}Z`;
+  const fd=d=>d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(2,4);
+  let avgNote='';
+  if(avg>0)avgNote=avgIn?' · Linea arancione tratteggiata: tuo prezzo medio '+fnum(avg,dec):' · Tuo prezzo medio '+fnum(avg,dec)+' (fuori scala, non disegnato)';
+  return `<div class="row" style="align-items:flex-end;margin:4px 0"><div><div class="v">${fnum(last,dec)} €</div><div class="muted">${fd(pts[pts.length-1].date)}</div></div><div class="r ${up?'pos':'neg'}" style="font-weight:700">${up?'▲ +':'▼ '}${fnum(delta,2)}%<div class="muted" style="font-weight:400">nel periodo ${period}</div></div></div>
+<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafico storico dei prezzi" style="touch-action:pan-y">${grid}
+<path d="${area}" fill="${col}" opacity=".10"/><path d="${path}" fill="none" stroke="${col}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+${avgIn?`<line x1="${L}" x2="${W-R}" y1="${Y(avg).toFixed(1)}" y2="${Y(avg).toFixed(1)}" stroke="#d99531" stroke-width="2" stroke-dasharray="7 5"/>`:''}
+<circle cx="${X(pts.length-1).toFixed(1)}" cy="${Y(last).toFixed(1)}" r="4.5" fill="${col}"/>
+<text x="${L}" y="${H-8}" font-size="13" fill="currentColor" opacity=".65">${fd(pts[0].date)}</text><text x="${W-R}" y="${H-8}" font-size="13" text-anchor="end" fill="currentColor" opacity=".65">${fd(pts[pts.length-1].date)}</text></svg>
+<div class="muted">Min ${fnum(pmin,dec)} · Max ${fnum(pmax,dec)} · ${pts.length} rilevazioni${avgNote}. Prezzi di mercato, esclusi dividendi e cedole.</div>`;
 }
-viewInvestment=function(id){const html=previous(id),i=state.investments.find(x=>x.id===id);if(!i)return html;
- const buttons=PERIODS.map(p=>`<button type="button" data-act="quotePeriod" data-id="${p[0]}" class="${p[0]===period?'primary':''}" style="margin:2px;padding:7px">${p[0]}</button>`).join('');
- const info=i.priceDate?`Ultima quotazione: ${esc(dateOnly(i.priceDate))} · ${esc(i.priceSource||'inserimento manuale')}`:'Nessuna quotazione registrata';
- const block=section('Grafico storico delle quotazioni',`<div class="muted">${info}</div><div style="margin:8px 0">${buttons}</div>${chart(i)}<button type="button" data-act="quotes">Aggiorna quotazioni disponibili</button><div class="muted">VWCE ed Enel: fonte automatica verificata. BTP Valore e Banca Valsabbina: prezzo manuale finché non sarà disponibile una fonte automatica verificata. Per nuovi titoli serve configurare il simbolo anche nel workflow GitHub.</div>`);
- return html+block;
+const previous=viewInvestment;
+viewInvestment=function(id){
+  const html=previous(id),i=state.investments.find(x=>x.id===id);if(!i)return html;
+  const buttons=PERIODS.map(p=>`<button type="button" data-act="quotePeriod" data-id="${p[0]}" class="btn sm ${p[0]===period?'':'sec'}">${p[0]}</button>`).join('');
+  const info=i.priceDate?`Ultima quotazione: ${esc(dateOnly(i.priceDate).split('-').reverse().join('/'))} · ${esc(i.priceSource||'inserimento manuale')}`:'Nessuna quotazione registrata';
+  return html+section('Grafico storico delle quotazioni',`<div class="muted">${info}</div><div class="acts">${buttons}</div>${chart(i)}<div class="acts"><button type="button" class="btn" data-act="quotes">Aggiorna quotazioni disponibili</button></div><div class="muted">Automatiche: VWCE ed Enel. BTP Valore e Banca Valsabbina: prezzo manuale. Un nuovo titolo va aggiunto anche al programma su GitHub.</div>`);
 };
 ACT.quotePeriod=p=>{if(PERIODS.some(x=>x[0]===p)){period=p;render()}};
 const timer=setInterval(()=>{if(window.__ready===true){clearInterval(timer);setTimeout(()=>maybeAutoQuotes(),500)}else if(window.__ready==='error')clearInterval(timer)},250);
