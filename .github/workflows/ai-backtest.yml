@@ -1,0 +1,27 @@
+name: Verifica storica AI Risk Monitor
+
+on:
+  workflow_dispatch:
+  
+permissions:
+  contents: read
+  
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+        
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+   
+      - name: Esegui backtest su serie storiche FRED
+        run: python backtest_ai.py
+     
+      - name: Salva risultati scaricabili
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-backtest-results
+          path: ai_backtest_results.json
