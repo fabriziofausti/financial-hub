@@ -1,0 +1,64 @@
+name: Test quotazioni Financial Hub
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '45 17 * * 1-5'
+
+permissions:
+  contents: write
+
+jobs:
+  quotazioni:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Recupera prezzi e storico
+        shell: bash
+        run: |
+          cat > /tmp/fh-quotes.mjs <<'JS'
+          import fs from 'node:fs';
+          const assets = [
+            {isin:'IE00BK5BQT80',name:'VWCE',symbol:'VWCE.DE'},
+            {isin:'IT0003128367',name:'Enel',symbol:'ENEL.MI'},
+            {isin:'IT0005696338',name:'BTP Valore 2032',symbol:'IT0005696338.MI'}
+          ];
+          let previous={};
+          try { previous=JSON.parse(fs.readFileSync('quotes.json','utf8')).quotes||{}; } catch {}
+          const result={generatedAt:new Date().toISOString(),source:'Yahoo Finance (non ufficiale)',quotes:{},errors:{}};
+          for(const a of assets){
+            let error='';
+            for(const host of ['query1','query2']){
+              try{
+                const url=`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(a.symbol)}?range=5y&interval=1d`;
+                const r=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0','Accept':'application/json'},signal:AbortSignal.timeout(20000)});
+                if(!r.ok)throw Error('HTTP '+r.status);
+                const data=(await r.json()).chart?.result?.[0];
+                const meta=data?.meta;
+                if(!meta||!(Number(meta.regularMarketPrice)>0))throw Error('prezzo non disponibile');
+                const ts=data.timestamp||[],close=data.indicators?.quote?.[0]?.close||[];
+                const history=ts.map((t,i)=>[new Date(t*1000).toISOString().slice(0,10),close[i]]).filter(x=>Number.isFinite(x[1])&&x[1]>0);
+                result.quotes[a.isin]={name:a.name,symbol:a.symbol,price:meta.regularMarketPrice,currency:meta.currency||null,time:meta.regularMarketTime?new Date(meta.regularMarketTime*1000).toISOString():null,history};
+                error='';break;
+              }catch(e){error=String(e.message)}
+            }
+            if(error){result.errors[a.isin]=error;if(previous[a.isin])result.quotes[a.isin]={...previous[a.isin],stale:true};}
+          }
+          fs.writeFileSync('quotes.json',JSON.stringify(result,null,2)+'\n');
+          console.log('Prezzi disponibili:',Object.keys(result.quotes));
+          console.log('Errori:',result.errors);
+          JS
+          node /tmp/fh-quotes.mjs
+      - name: Salva quotes.json nel repository
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add quotes.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Aggiorna file quotazioni'
+            git push
+          fi
