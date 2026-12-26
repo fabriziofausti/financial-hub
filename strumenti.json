@@ -1,0 +1,17 @@
+{
+  "_istruzioni": "Elenco PUBBLICO dei titoli da quotare. Nessuna quantita' o importo. Per un nuovo ETF o azione aggiungi una riga con l'ISIN (il simbolo Yahoo e' facoltativo: se manca viene cercato automaticamente).",
+  "strumenti": [
+    { "isin": "IE00BK5BQT80", "nome": "VWCE", "fonte": "yahoo", "simbolo": "VWCE.DE" },
+    { "isin": "IT0003128367", "nome": "Enel", "fonte": "yahoo", "simbolo": "ENEL.MI" },
+    { "isin": "IT0005696338", "nome": "BTP Valore mar 2032", "fonte": "pagina",
+      "pagine": [
+        "https://www.borsaitaliana.it/borsa/obbligazioni/mot/btp/scheda/IT0005696338-MOTX.html",
+        "https://www.teleborsa.it/obbligazioni-titoli-di-stato/btp-valore-sc-mar32-eur-it0005696338-it0005696338-SVQwMDA1Njk2MzM4"
+      ] },
+    { "isin": "IT0000220449", "nome": "Banca Valsabbina", "fonte": "vorvel",
+      "pagine": [
+        "https://focusazioniadasta.vorvel.eu/issuers/05116/statistics",
+        "https://vorvel.eu/it/hitmtf_info/det/ORDERDRVIT0000220449"
+      ] }
+  ]
+}

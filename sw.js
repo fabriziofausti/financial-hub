@@ -1,5 +1,5 @@
 /* Financial Hub service worker – solo file dell'app, mai dati personali o quotazioni */
-const CACHE='fh-shell-2.6.1';
+const CACHE='fh-shell-2.7.0';
 const FILES=['./','./index.html','./app.js','./extras.js','./maturity.js','./allocation.js','./home.js','./income.js','./quotes-ui.js','./styles.css','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>Promise.all(FILES.map(f=>fetch(f,{cache:'reload'}).then(r=>r.ok?c.put(f,r):null).catch(()=>null)))).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('fh-shell-')&&x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
