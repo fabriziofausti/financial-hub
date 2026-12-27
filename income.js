@@ -1,4 +1,4 @@
-/* Financial Hub 2.9.4 – Rendimento netto medio annuo di BTP/obbligazioni, conti deposito, buoni postali
+/* Financial Hub 2.10 – Rendimento netto medio annuo di BTP/obbligazioni, conti deposito, buoni postali
    e conti correnti remunerati (ETF e azioni esclusi). Netto di tasse, bollo e spese inserite; interessi "spalmati" sugli anni. */
 (function(){
 'use strict';
@@ -111,4 +111,80 @@ function scanDates(){try{document.querySelectorAll('input[type="date"]:not([data
 window.fhScanDates=scanDates;
 try{let q=false;new MutationObserver(()=>{if(q)return;q=true;(window.queueMicrotask||setTimeout)(()=>{q=false;scanDates()})}).observe(document.documentElement,{childList:true,subtree:true});scanDates()}catch(e){}
 ['accAdd','accEdit'].forEach(k=>{const o=ACT[k];if(typeof o==='function')ACT[k]=function(...a){const r=o.apply(this,a);try{fixForm()}catch(e){}return r}});
+})();
+/* Financial Hub 2.10 – Storico del patrimonio finanziario (Fondo Cometa + resto). Immobili e mutuo esclusi.
+   Il "totale" usa la stessa formula della Home (home.js): liquidità + investimenti + depositi + buoni + Cometa/TFR.
+   Dati in state.fhFinHist: entrano nel database locale e nel backup JSON. Una rilevazione per mese:
+   quella del mese corrente si aggiorna da sola a ogni salvataggio; quelle inserite a mano non vengono mai sovrascritte. */
+(function(){
+'use strict';
+const SEED=[{month:'2024-12',date:'2024-12-31',cometa:99330,rest:70962},{month:'2025-12',date:'2025-12-31',cometa:110721,rest:84848}];
+const COL={tot:'#6b5bd2',com:'#e2a63b',rest:'#1f9bc4'};
+const e0=n=>{const v=Math.round(num(n)),a=String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g,'.');return (v<0?'−':'')+a+' €'};
+const MES=['gen','feb','mar','apr','mag','giu','lug','ago','set','ott','nov','dic'];
+function finNow(){const t=totals(),pv=i=>window.fhPlanValue?window.fhPlanValue(i):invValue(i);
+  const inv=sum(state.investments,pv)+t.deposits+t.postal,com=t.cometa+t.tfr,fin=t.liquid+inv+com;
+  return{cometa:com,rest:fin-com,total:fin}}
+window.fhFinNow=finNow;
+function hist(){if(!state)return[];if(!Array.isArray(state.fhFinHist))state.fhFinHist=[];const h=state.fhFinHist;
+  if(!state.fhFinHistSeeded){SEED.forEach(s=>{if(!h.some(x=>x.month===s.month))h.push({id:uid(),...s,src:'manual'})});state.fhFinHistSeeded=true}
+  h.sort((a,b)=>String(a.month).localeCompare(String(b.month)));return h}
+function recordAuto(){const h=hist(),mk=monthKey(),ex=h.find(x=>x.month===mk);if(ex&&ex.src==='manual')return;
+  const v=finNow(),r={month:mk,date:todayISO(),cometa:Math.round(v.cometa*100)/100,rest:Math.round(v.rest*100)/100,src:'auto'};
+  if(ex)Object.assign(ex,r);else{h.push({id:uid(),...r});h.sort((a,b)=>a.month.localeCompare(b.month))}}
+/* Rilevazione automatica: si aggancia alla fotografia mensile che l'app fa a ogni salvataggio */
+const _snap=snapshotNow;
+snapshotNow=function(){_snap();try{recordAuto()}catch(e){console.error(e)}};
+/* Punti del grafico: il mese corrente usa sempre i valori attuali */
+function points(){const h=hist(),mk=monthKey();return h.map(x=>{if(x.month===mk&&x.src!=='manual'){const v=finNow();return{id:x.id,date:todayISO(),cometa:v.cometa,rest:v.rest,total:v.total,src:'auto'}}
+  return{id:x.id,date:x.date||x.month+'-28',cometa:num(x.cometa),rest:num(x.rest),total:num(x.cometa)+num(x.rest),src:x.src}})}
+const ts=d=>new Date(d+'T12:00:00').getTime();
+function nice(mx){if(!(mx>0))return{step:1000,n:4};const p=Math.pow(10,Math.floor(Math.log10(mx/5)));for(const k of [1,2,2.5,5,10,20]){const st=k*p,n=Math.ceil(mx*1.04/st);if(n<=5)return{step:st,n:Math.max(2,n)}}return{step:mx/4,n:4}}
+function chart(pts,range){const today=todayISO();let from=null;
+  if(range==='12')from=addMonths(today,-12);else if(range==='36')from=addMonths(today,-36);
+  const P=pts.filter(p=>!from||p.date>=from);
+  if(P.length<2)return '<div class="empty">Servono almeno due rilevazioni nel periodo scelto.</div>';
+  const W=340,H=190,L=40,R=12,Tp=12,B=24,x0=ts(P[0].date),x1=ts(P[P.length-1].date)===x0?x0+864e5:ts(P[P.length-1].date);
+  const ns=nice(Math.max(...P.map(p=>p.total))),step=ns.step,top=step*ns.n;
+  const X=d=>L+(ts(d)-x0)/(x1-x0)*(W-L-R),Y=v=>Tp+(top-v)/top*(H-Tp-B);
+  let g='';for(let k=0;k<=ns.n;k++){const v=step*k;g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="currentColor" opacity=".12"/><text x="${L-4}" y="${(Y(v)+3).toFixed(1)}" font-size="9" text-anchor="end" fill="currentColor" opacity=".7">${v>=1000?fnum(v/1000,0)+'k':fnum(v,0)}</text>`}
+  const span=(x1-x0)/864e5,ticks=[],ml=d=>MES[Number(d.slice(5,7))-1]+' '+d.slice(2,4);
+  if(P.length<=6)P.forEach(p=>ticks.push([p.date,ml(p.date)]));
+  else if(span>420){for(let y=Number(P[0].date.slice(0,4))+1;y<=Number(P[P.length-1].date.slice(0,4));y++)ticks.push([y+'-01-01',String(y)])}
+  else{const s=new Date(x0);let y=s.getFullYear(),m=s.getMonth()+1;for(let k=0;k<14;k++){if(m>12){m=1;y++}const d=y+'-'+String(m).padStart(2,'0')+'-01';if(ts(d)>x1)break;if(ts(d)>=x0&&k%2===0)ticks.push([d,MES[m-1]+' '+String(y).slice(2)]);m++}}
+  ticks.forEach(([d,l])=>{const x=X(d);if(x<L-1||x>W-R+1)return;const ta=x<L+14?'start':x>W-R-14?'end':'middle';g+=`<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Tp}" y2="${H-B}" stroke="currentColor" opacity=".07"/><text x="${x.toFixed(1)}" y="${H-8}" font-size="9" text-anchor="${ta}" fill="currentColor" opacity=".7">${l}</text>`});
+  [['total',COL.tot],['cometa',COL.com],['rest',COL.rest]].forEach(([k,c])=>{g+=`<path d="${P.map((p,i)=>(i?'L':'M')+X(p.date).toFixed(1)+' '+Y(p[k]).toFixed(1)).join('')}" fill="none" stroke="${c}" stroke-width="${k==='total'?2.6:2}" stroke-linejoin="round"/>`;
+    P.forEach(p=>{g+=`<circle cx="${X(p.date).toFixed(1)}" cy="${Y(p[k]).toFixed(1)}" r="${P.length>40?1.8:3.2}" fill="${c}"/>`})});
+  P.forEach(p=>{g+=`<rect data-act="fhHistPt" data-id="${esc(p.id)}" x="${(X(p.date)-9).toFixed(1)}" y="${Tp}" width="18" height="${H-Tp-B}" fill="transparent" style="cursor:pointer"/>`});
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Andamento del patrimonio finanziario" style="width:100%;height:auto;display:block">${g}</svg>`}
+const legend=()=>`<div class="hx-lg" style="justify-content:flex-start;gap:14px;margin-top:4px"><span><i style="background:${COL.tot}"></i>Totale</span><span><i style="background:${COL.com}"></i>Fondo Cometa</span><span><i style="background:${COL.rest}"></i>Resto</span></div>`;
+function card(){const pts=points(),r=ui.fhRange||'all';const last=pts[pts.length-1],first=pts[0];
+  const tabs=[['12','12 mesi'],['36','3 anni'],['all','Tutto']].map(([k,l])=>`<button type="button" class="btn sm ${r===k?'':'sec'}" data-act="fhHistRange" data-id="${k}" style="padding:4px 10px">${l}</button>`).join('');
+  const d=last&&first&&pts.length>1?last.total-first.total:null;
+  return `<div class="hx-card" id="fhHistCard"><div class="hx-row" style="padding:0"><div class="hx-ttl">Andamento patrimonio finanziario</div></div>
+   <div style="display:flex;gap:6px;margin:8px 0 4px;flex-wrap:wrap">${tabs}</div>${chart(pts,r)}${legend()}
+   ${last?`<div class="hx-sub"><div class="hx-row"><span>Oggi · totale</span><b>${e0(last.total)}</b></div><div class="hx-row"><span>Fondo Cometa</span><b>${e0(last.cometa)}</b></div><div class="hx-row"><span>Resto (liquidità e investimenti)</span><b>${e0(last.rest)}</b></div>${d!==null?`<div class="hx-note">Dal ${fdate(first.date)}: <b class="${d>=0?'pos':'neg'}">${d>=0?'+':''}${e0(d)}</b> · comprende versamenti e risparmi, non è il rendimento</div>`:''}</div>`:''}
+   <div class="hx-note" style="margin-top:6px">Tocca un punto per i valori esatti · immobili e mutuo esclusi · <a href="#" data-act="hxGo" data-id="patrimonio:riepilogo">gestisci rilevazioni</a></div></div>`}
+const _home=viewHome;
+viewHome=function(){const h=_home();let c='';try{recordAuto();c=card()}catch(e){console.error(e);return h}
+  const mk='<div class="hx-card"><div class="hx-big" data-act="hxGo" data-id="patrimonio:conti"';return h.includes(mk)?h.replace(mk,c+mk):h+c};
+/* Patrimonio → Riepilogo: elenco rilevazioni con aggiunta, modifica ed eliminazione */
+const _rie=VIEWS['patrimonio.riepilogo'];
+if(_rie)VIEWS['patrimonio.riepilogo']=function(){const h=_rie();let s='';try{recordAuto();const pts=points();
+  s=section('Storico patrimonio finanziario',`${chart(pts,'all')}${legend()}<div class="list" style="margin-top:8px">${[...pts].reverse().map(p=>`<div class="it"><div><div class="t">${fdate(p.date)}${p.src==='auto'?' <span class="pill">automatica</span>':''}</div><div class="s">Cometa ${e0(p.cometa)} · resto ${e0(p.rest)}</div></div><div class="r"><div class="t">${e0(p.total)}</div><div>${p.src==='auto'?'':btn('Modifica','fhHistEdit',p.id,'sec sm')}${btn('✕','fhHistDel',p.id,'dan sm','aria-label="Elimina rilevazione"')}</div></div></div>`).join('')}</div>
+   <div class="acts">${btn('+ Aggiungi rilevazione','fhHistAdd')}</div><div class="muted">La rilevazione del mese in corso è automatica e usa i dati attuali dell’app (stesso totale della Home). Puoi aggiungere a mano i mesi passati: una sola rilevazione per mese; quelle inserite a mano non vengono modificate dall’app. Immobili e mutuo esclusi.</div>`)}catch(e){console.error(e)}
+  return h+s};
+const FLD=[{k:'date',l:'Data della rilevazione',t:'date',req:1},{k:'cometa',l:'Fondo Cometa (€)',t:'num',req:1},{k:'rest',l:'Resto del patrimonio finanziario (€)',t:'num',req:1,help:'Liquidità + investimenti + depositi + buoni postali (immobili esclusi)'}];
+/* Importi scritti con il punto delle migliaia (es. 115.200) letti come 115200 e non 115,2 */
+const thou=(k,v)=>{const raw=String((document.getElementById('fld_'+k)||{}).value||'');return /^\s*\d{1,3}(\.\d{3})+\s*€?\s*$/.test(raw)?Number(raw.replace(/[^\d]/g,'')):v};
+const fixD=d=>{d.cometa=thou('cometa',d.cometa);d.rest=thou('rest',d.rest);return d};
+ACT.fhHistRange=k=>{ui.fhRange=['12','36','all'].includes(k)?k:'all';render()};
+ACT.fhHistPt=id=>{const p=points().find(x=>x.id===id);if(p)toast(fdate(p.date)+' · Totale '+e0(p.total)+' · Cometa '+e0(p.cometa)+' · Resto '+e0(p.rest))};
+ACT.fhHistAdd=()=>openForm('Nuova rilevazione',FLD,{},async d=>{fixD(d);const h=hist(),mk=d.date.slice(0,7);if(mk>monthKey())return 'La data non può essere futura';
+  const ex=h.find(x=>x.month===mk);const r={month:mk,date:d.date,cometa:d.cometa,rest:d.rest,src:'manual'};
+  if(ex)Object.assign(ex,r);else h.push({id:uid(),...r});h.sort((a,b)=>a.month.localeCompare(b.month));await save(ex?'Rilevazione del mese sostituita':'Rilevazione aggiunta')});
+ACT.fhHistEdit=id=>{const h=hist(),x=h.find(v=>v.id===id);if(!x)return;openForm('Modifica rilevazione',FLD,{date:x.date,cometa:x.cometa,rest:x.rest},async d=>{fixD(d);const mk=d.date.slice(0,7);if(mk>monthKey())return 'La data non può essere futura';
+  if(h.some(v=>v.id!==id&&v.month===mk))return 'Esiste già una rilevazione per questo mese: eliminala prima';Object.assign(x,{month:mk,date:d.date,cometa:d.cometa,rest:d.rest,src:'manual'});h.sort((a,b)=>a.month.localeCompare(b.month));await save('Rilevazione aggiornata')})};
+ACT.fhHistDel=async id=>{const h=hist(),x=h.find(v=>v.id===id);if(!x)return;
+  if(await ask('Eliminare la rilevazione?','Rilevazione del <b>'+fdate(x.date)+'</b>.'+(x.src==='auto'?' È quella automatica del mese in corso: verrà ricreata al prossimo salvataggio.':''),'Elimina')){state.fhFinHist=h.filter(v=>v.id!==id);await save('Rilevazione eliminata')}};
 })();
