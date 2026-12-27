@@ -1,4 +1,4 @@
-/* Financial Hub 2.9.2 – Rendimento netto medio annuo di BTP/obbligazioni, conti deposito, buoni postali
+/* Financial Hub 2.9.4 – Rendimento netto medio annuo di BTP/obbligazioni, conti deposito, buoni postali
    e conti correnti remunerati (ETF e azioni esclusi). Netto di tasse, bollo e spese inserite; interessi "spalmati" sugli anni. */
 (function(){
 'use strict';
@@ -97,5 +97,18 @@ function fixForm(){const el=document.getElementById('fld_remunerated');if(!el)re
   let n=el.parentElement,ov=null;while(n&&n!==document.body){const cs=window.getComputedStyle?window.getComputedStyle(n):null;if(cs&&cs.position==='fixed'){ov=n;break}n=n.parentElement}
   if(!ov)return;let p=el;while(p&&p.parentElement!==ov)p=p.parentElement;if(!p||p===ov)return;
   p.style.maxHeight='85vh';p.style.overflowY='auto';p.style.webkitOverflowScrolling='touch'}
+/* 2.9.4 – pulsante "Cancella data" sotto TUTTI i campi data dell'app (iPhone non ha un tasto per svuotarli).
+   Esclusi i campi obbligatori (attributo required o etichetta con *). */
+function clrBtn(x){if(x.dataset.fhClr)return;x.dataset.fhClr='1';
+  const box=x.parentElement,lab=box&&box.querySelector('label');
+  if(x.required||(lab&&/\*/.test(lab.textContent)))return;
+  const b=document.createElement('button');b.type='button';b.className='fh-clr';b.textContent='✕ Cancella data';
+  b.style.cssText='display:inline-block;margin:6px 0 2px;padding:6px 12px;font-size:14px;border-radius:8px;border:1px solid #c9ced6;background:#f3f5f8;color:#333';
+  b.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();x.value='';try{x.defaultValue=''}catch(e){}x.removeAttribute('value');
+    x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}))});
+  x.insertAdjacentElement('afterend',b)}
+function scanDates(){try{document.querySelectorAll('input[type="date"]:not([data-fh-clr])').forEach(clrBtn)}catch(e){}}
+window.fhScanDates=scanDates;
+try{let q=false;new MutationObserver(()=>{if(q)return;q=true;(window.queueMicrotask||setTimeout)(()=>{q=false;scanDates()})}).observe(document.documentElement,{childList:true,subtree:true});scanDates()}catch(e){}
 ['accAdd','accEdit'].forEach(k=>{const o=ACT[k];if(typeof o==='function')ACT[k]=function(...a){const r=o.apply(this,a);try{fixForm()}catch(e){}return r}});
 })();
