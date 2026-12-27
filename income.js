@@ -1,4 +1,4 @@
-/* Financial Hub 2.9.1 – Rendimento netto medio annuo di BTP/obbligazioni, conti deposito, buoni postali
+/* Financial Hub 2.9.2 – Rendimento netto medio annuo di BTP/obbligazioni, conti deposito, buoni postali
    e conti correnti remunerati (ETF e azioni esclusi). Netto di tasse, bollo e spese inserite; interessi "spalmati" sugli anni. */
 (function(){
 'use strict';
@@ -7,7 +7,7 @@ ins(F.investment,'notes',[{k:'costRate',l:'Spese annue (% del valore, es. bollo 
 ins(F.postal,'netValue',[{k:'stampMode',l:'Imposta di bollo',t:'select',o:[['auto','Automatica (0,20% annuo se i buoni superano 5.000 €)'],['si','Sempre 0,20% annuo'],['no','Esente']]}]);
 /* 2.9 – conti correnti remunerati (es. Trade Republic) */
 const ACC_FIELDS=[
- {k:'remunerated',l:'Conto remunerato',t:'check',full:1,help:'Attiva se il conto paga interessi sulla giacenza'},
+ {k:'remunerated',l:'Conto remunerato',t:'check',full:1,help:'Scegli Sì e compila i campi qui sotto (scorri la finestra verso il basso)'},
  {k:'yieldRate',l:'Interesse standard annuo lordo (%)',t:'num',help:'Tasso normale del conto, es. 2 per 2%'},
  {k:'yieldTax',l:'Tassazione sugli interessi (%)',t:'num',def:26,help:'Vuoto = 26%'},
  {k:'yieldCap',l:'Importo massimo remunerato (€) – facoltativo',t:'num',help:'Vuoto = tutto il saldo'},
@@ -37,8 +37,10 @@ function bfpRow(p,auto){if(p.closed||!window.fhBfp)return null;const e=window.fh
    Periodo promozionale (fino a promoTo) al tasso promo, resto del periodo al tasso standard; tasse applicate a tutto.
    yieldFrom/yieldTo limitano il periodo complessivo; remunerazione terminata = escluso. */
 const blank=v=>v===undefined||v===null||v==='';
+const isOn=v=>v===true||v===1||['1','true','si','sì','s','yes','on','y'].includes(String(v===undefined||v===null?'':v).trim().toLowerCase());
+window.fhIsOn=isOn;
 function accYield(a){const t=T(),bal=accBal(a),rate=num(a.yieldRate),pr=num(a.promoRate);
-  if(!a.remunerated||!(bal>0))return null;
+  if(!isOn(a.remunerated)||!(bal>0))return null;
   if(a.yieldTo&&a.yieldTo<=t)return{expired:true,bal,rate};
   const end1=addMonths(t,12),full=daysBetween(t,end1);
   const start=a.yieldFrom&&a.yieldFrom>t?a.yieldFrom:t,stop=a.yieldTo&&a.yieldTo<end1?a.yieldTo:end1;
@@ -74,7 +76,7 @@ viewHome=function(){const h=_home(),r=income();if(!r.rows.length)return h;
   const mk='<div class="hx-card"><div class="hx-big" data-act="hxGo" data-id="previdenza:cometa"';return h.includes(mk)?h.replace(mk,card+mk):h+card};
 /* Conti correnti: riepilogo interessi dei conti remunerati */
 const _conti=VIEWS['patrimonio.conti'];
-if(_conti)VIEWS['patrimonio.conti']=function(){const h=_conti();const list=state.accounts.filter(a=>a.remunerated);if(!list.length)return h;
+if(_conti)VIEWS['patrimonio.conti']=function(){const h=_conti();const list=state.accounts.filter(a=>isOn(a.remunerated));if(!list.length)return h;
   const rows=list.map(a=>{const y=accYield(a);let s;
     if(!y)s=num(a.yieldRate)>0||num(a.promoRate)>0?'saldo non inserito':'interesse non indicato';
     else if(y.expired)s='<span class="neg">remunerazione terminata il '+fdate(a.yieldTo)+': non conteggiato</span>';
@@ -89,9 +91,11 @@ if(_conti)VIEWS['patrimonio.conti']=function(){const h=_conti();const list=state
       s=p.join(' · ')+' · <b>'+eur0(y.net)+'/anno netti</b>'}
     return `<div class="it"><span>${esc(a.name)}</span><span class="r">${s}</span></div>`}).join('');
   return h+section('Conti remunerati',`<div class="list">${rows}</div><div class="muted">Stima sui prossimi 12 mesi con il saldo attuale: periodo promozionale al tasso promo, resto dell’anno al tasso standard, al netto della tassazione indicata. Imposta di bollo e variazioni future dei tassi non incluse. Il saldo resta nella liquidità: gli interessi si sommano solo nel “Rendimento netto medio annuo” della Home.</div>`)};
-/* Modulo conto: i campi degli interessi compaiono solo con "Conto remunerato" attivo */
-function toggleAcc(){const c=document.getElementById('fld_remunerated');if(!c)return;
-  const upd=()=>ACC_FIELDS.slice(1).forEach(f=>{const el=document.getElementById('fld_'+f.k);const box=el&&el.closest('div');if(box)box.style.display=c.checked?'':'none'});
-  c.addEventListener('change',upd);upd()}
-['accAdd','accEdit'].forEach(k=>{const o=ACT[k];if(typeof o==='function')ACT[k]=function(...a){const r=o.apply(this,a);try{toggleAcc()}catch(e){}return r}});
+/* Modulo conto (2.9.2): tutti i campi sempre visibili (nessun campo nascosto); finestra di modifica scorrevole */
+function fixForm(){const el=document.getElementById('fld_remunerated');if(!el)return;
+  ACC_FIELDS.forEach(f=>{let n=document.getElementById('fld_'+f.k);for(let i=0;n&&i<3;i++,n=n.parentElement){if(n.style&&n.style.display==='none')n.style.display=''}});
+  let n=el.parentElement,ov=null;while(n&&n!==document.body){const cs=window.getComputedStyle?window.getComputedStyle(n):null;if(cs&&cs.position==='fixed'){ov=n;break}n=n.parentElement}
+  if(!ov)return;let p=el;while(p&&p.parentElement!==ov)p=p.parentElement;if(!p||p===ov)return;
+  p.style.maxHeight='85vh';p.style.overflowY='auto';p.style.webkitOverflowScrolling='touch'}
+['accAdd','accEdit'].forEach(k=>{const o=ACT[k];if(typeof o==='function')ACT[k]=function(...a){const r=o.apply(this,a);try{fixForm()}catch(e){}return r}});
 })();
