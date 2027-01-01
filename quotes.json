@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-12-31T18:20:57.289Z",
+ "generatedAt": "2027-01-01T18:12:03.139Z",
  "quotes": {
   "IE00BK5BQT80": {
    "name": "VWCE",
@@ -10241,9 +10241,9 @@
   "^NDX": {
    "name": "Nasdaq-100 (indice)",
    "symbol": "^NDX",
-   "price": 27081.963,
+   "price": 27264.361,
    "currency": "USD",
-   "time": "2026-12-31T18:20:56.000Z",
+   "time": "2026-12-31T22:15:59.000Z",
    "history": [
     [
      "2021-12-27",
@@ -15279,7 +15279,7 @@
     ],
     [
      "2026-12-31",
-     27081.962890625
+     27264.359375
     ]
    ],
    "source": "Yahoo Finance"
@@ -15287,9 +15287,9 @@
   "^SOX": {
    "name": "Semiconduttori SOX (indice)",
    "symbol": "^SOX",
-   "price": 9275.5,
+   "price": 9339.921,
    "currency": "USD",
-   "time": "2026-12-31T18:20:56.000Z",
+   "time": "2026-12-31T22:15:59.000Z",
    "history": [
     [
      "2021-12-27",
@@ -20325,7 +20325,7 @@
     ],
     [
      "2026-12-31",
-     9275.5
+     9339.919921875
     ]
    ],
    "source": "Yahoo Finance"
@@ -20333,9 +20333,9 @@
   "^VXN": {
    "name": "Volatilita' Nasdaq VXN (indice)",
    "symbol": "^VXN",
-   "price": 24.93,
+   "price": 23.6,
    "currency": "USD",
-   "time": "2026-12-31T18:05:47.000Z",
+   "time": "2026-12-31T21:15:01.000Z",
    "history": [
     [
      "2021-12-27",
@@ -25371,7 +25371,7 @@
     ],
     [
      "2026-12-31",
-     24.93000030517578
+     23.600000381469727
     ]
    ],
    "source": "Yahoo Finance"
